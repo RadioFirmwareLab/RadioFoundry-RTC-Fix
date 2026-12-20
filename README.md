@@ -1,4 +1,4 @@
-# Radio Firmware Lab — RadioFoundry satellite RTC fix
+# Radio Firmware Lab — RadioFoundry RTC fix: MD-UV380 / RT3S family
 
 20 December 2026 | Unofficial community patch | MIT
 
@@ -13,10 +13,10 @@ Based on RadioFoundry commit `31d6bc768311becb9cf84e9fa35aa4fb68a57c2c`. Physica
 
 ## Step-by-step installation
 
-**Before starting:** this binary is for the non-GPS MD-UV380 5 W only. Use a charged radio, a reliable data cable, and a Windows PC with Chrome or Edge and Python 3 already available for the updater. Save your codeplug and a known-good recovery firmware first. If the RTC fix is already installed, skip step 2.
+**Before starting:** this RTC-fix binary is verified for the non-GPS MD-UV380 5 W only. RT3S has not yet been physically qualified with this binary. Use a charged radio, a reliable data cable, and a Windows PC with Chrome or Edge and Python 3 already available for the updater. Save your codeplug and a known-good recovery firmware first. If the RTC fix is already installed, skip step 2.
 
 1. **Download and extract.** Download the User Kit above. Right-click the ZIP, choose Extract All, and open the extracted folder (not the ZIP).
-2. **Install the firmware.** Open the [official RadioFoundry flasher](https://radiofoundry.org/flash/). Follow its instructions to enter the MD-UV380 update mode, select the correct 5 W target and custom firmware. Choose `RadioFoundry-MDUV380-RTC-Fix.bin` from the extracted folder. Retain the existing codec. Do not disconnect until the flasher reports completion. Restart in normal radio mode.
+2. **Install the firmware.** Open the [official RadioFoundry flasher](https://radiofoundry.org/flash/). Follow its MD-UV380 / RT3S family instructions to enter update mode. For this tested BIN, select the correct non-GPS MD-UV380 5 W target and custom firmware. Choose `RadioFoundry-MDUV380-RTC-Fix.bin` from the extracted folder. Retain the existing codec. Do not disconnect until the flasher reports completion. Restart in normal radio mode.
 3. **Prepare satellite tracking.** Set your own fixed latitude, longitude and altitude in the radio. Check that the PC clock is correct. Close other radio programming applications.
 4. **Open the satellite updater.** In the extracted folder open `Satellite-Updater`, double-click `START-RadioFoundry.cmd` and leave the command window open. If Chrome or Edge does not open automatically, open the localhost URL printed in that window. No separate UTC script is needed.
 5. **Load satellites.** Click **Use AMSAT daily TLE bulletin** (internet required) or browse for a current TLE file. Choose up to ten compatible FM satellites. This replaces the radio’s satellite list and frequency profiles.
