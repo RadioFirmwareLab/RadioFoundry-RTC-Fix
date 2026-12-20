@@ -2,10 +2,10 @@
 
 20 December 2026 | Unofficial community patch | MIT
 
-Fixes loss of satellite UTC after switching off a non-GPS MD-UV380, including an RTC configuration with an active hardware wake-up timer. Preserves the existing wake-up configuration and compatible clock divider.
+Fixes loss of satellite UTC after switching off an MD-UV380 / RT3S operating without GPS, including an RTC configuration with an active hardware wake-up timer. Preserves the existing wake-up configuration and compatible clock divider.
 
 ## Scope
-Based on RadioFoundry commit `31d6bc768311becb9cf84e9fa35aa4fb68a57c2c`. Physically verified on one non-GPS MD-UV380 (5 W): UTC write/readback and satellite predictions after a 30-second power-off. ARM build and 389 satellite regression checks passed. Other hardware variants, including RT3S with this exact binary, and long-term retention remain unqualified. Do not update an already working radio unnecessarily. RTC backup power must be functional. The patch uses backup register BKP17 as a validity marker; ownership across all variants is not established.
+Based on RadioFoundry commit `31d6bc768311becb9cf84e9fa35aa4fb68a57c2c`. Reported working on four physical radios: two non-GPS MD-UV380 units and two RT3S units, including a GPS-equipped RT3S with GPS disabled. The initial MD-UV380 test verified UTC write/readback and satellite predictions after a 30-second power-off. ARM build and 389 satellite regression checks passed. Other hardware configurations and long-term retention are not established. Do not update an already working radio unnecessarily. RTC backup power must be functional. The patch uses backup register BKP17 as a validity marker; ownership across all variants is not established.
 
 ## Download for radio users
 
@@ -13,10 +13,10 @@ Based on RadioFoundry commit `31d6bc768311becb9cf84e9fa35aa4fb68a57c2c`. Physica
 
 ## Step-by-step installation
 
-**Before starting:** this RTC-fix binary is verified for the non-GPS MD-UV380 5 W only. RT3S has not yet been physically qualified with this binary. Use a charged radio, a reliable data cable, and a Windows PC with Chrome or Edge and Python 3 already available for the updater. Save your codeplug and a known-good recovery firmware first. If the RTC fix is already installed, skip step 2.
+**Before starting:** the RTC fix has been reported working on MD-UV380 and RT3S hardware, including a GPS-equipped RT3S operated with GPS disabled. Use a charged radio, a reliable data cable, and a Windows PC with Chrome or Edge and Python 3 already available for the updater. Save your codeplug and a known-good recovery firmware first. If the RTC fix is already installed, skip step 2.
 
 1. **Download and extract.** Download the User Kit above. Right-click the ZIP, choose Extract All, and open the extracted folder (not the ZIP).
-2. **Install the firmware.** Open the [official RadioFoundry flasher](https://radiofoundry.org/flash/). Follow its MD-UV380 / RT3S family instructions to enter update mode. For this tested BIN, select the correct non-GPS MD-UV380 5 W target and custom firmware. Choose `RadioFoundry-MDUV380-RTC-Fix.bin` from the extracted folder. Retain the existing codec. Do not disconnect until the flasher reports completion. Restart in normal radio mode.
+2. **Install the firmware.** Open the [official RadioFoundry flasher](https://radiofoundry.org/flash/). Follow its MD-UV380 / RT3S family instructions to enter update mode. Select the matching MD-UV380 / RT3S hardware target and custom firmware in the flasher. Choose `RadioFoundry-MDUV380-RTC-Fix.bin` from the extracted folder. Retain the existing codec. Do not disconnect until the flasher reports completion. Restart in normal radio mode.
 3. **Prepare satellite tracking.** Set your own fixed latitude, longitude and altitude in the radio. Check that the PC clock is correct. Close other radio programming applications.
 4. **Open the satellite updater.** In the extracted folder open `Satellite-Updater`, double-click `START-RadioFoundry.cmd` and leave the command window open. If Chrome or Edge does not open automatically, open the localhost URL printed in that window. No separate UTC script is needed.
 5. **Load satellites.** Click **Use AMSAT daily TLE bulletin** (internet required) or browse for a current TLE file. Choose up to ten compatible FM satellites. This replaces the radio’s satellite list and frequency profiles.
