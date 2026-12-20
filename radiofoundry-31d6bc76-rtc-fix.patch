@@ -1,0 +1,601 @@
+diff --git a/boards/mduv380/board.mk b/boards/mduv380/board.mk
+index 09b264fc..e8c6768f 100644
+--- a/boards/mduv380/board.mk
++++ b/boards/mduv380/board.mk
+@@ -5,6 +5,7 @@
+ # docs/spec/hardware-mduv380.md). The Plus 10 W swaps two pins and has its own power tables: a build option, POWER=5w
+ # (default) or POWER=10w; C sees RFOUNDRY_POWER_5W / RFOUNDRY_POWER_10W (the Makefile, "Hardware build options")
+ PLATFORM   := stm32f4
++BOARD_RTC_UTC := y
+ BUILD_OPTIONS := POWER
+ POWER_VALUES  := 5w 10w
+ MCU        := stm32f405
+diff --git a/boards/uv380_family/system_uvf.c b/boards/uv380_family/system_uvf.c
+index 9bb63959..68a79513 100644
+--- a/boards/uv380_family/system_uvf.c
++++ b/boards/uv380_family/system_uvf.c
+@@ -4,6 +4,10 @@
+ // emergency off. The radio's descriptor, key map and differences are in its board.c (uvf.h)
+ #include "board.h"
+ #include "config.h"
++#if CONFIG_PERSISTENT_RTC_UTC
++#include "position/position.h"
++#include "rtc_utc.h"
++#endif
+ #include "uvf.h"
+ #include "pins.h"
+ #include "FreeRTOS.h"
+@@ -127,6 +131,9 @@ uint8_t uvf_hse_mode(void)
+ 
+ void board_init(void)
+ {
++#if CONFIG_PERSISTENT_RTC_UTC
++	position_clock_bind(stm32_rtc_utc_read, stm32_rtc_utc_write);
++#endif
+ 	lcdbus = xSemaphoreCreateRecursiveMutex();
+ 	uvf_power.init();
+ 	uvf_flash_init();
+diff --git a/config/features.mk b/config/features.mk
+index 1fd3db35..80d4341a 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -355,10 +355,15 @@ CONFIG_GPS_SKY ?= $(CONFIG_GPS)
+ # update staging
+ CONFIG_SATELLITE_TLE ?= $(if $(filter y,$(CONFIG_DEBUGLINK)),y,n)
+ 
++# Experimental retained UTC; explicitly enabled only for an audited board.
++CONFIG_PERSISTENT_RTC_UTC ?= n
++ifneq ($(BOARD_RTC_UTC),y)
++BOARD_NOT_WRITTEN += PERSISTENT_RTC_UTC	# no audited retained-calendar binding
++endif
+ 
+ FEATURES := USB_SERIAL_REQUEST FM SUBTONE DMR DMR_PRIVACY DMR_AES DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR TASK_STACKS \
+ 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK DEBUGLINK_DMRIP DEBUG_MEM CPS_OPENFW CPS_FAST VFO DIAG BENCH_DIAG FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH CJK_GLYPHS LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS SCAN DUAL_WATCH BEEP SIG_TONES FM_TX_TONES DTMF \
+-	RX_EXT VOX REF_TRIM SPEAKER_SELECT VIBRATE BT_PTT GPS STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN SUPPORT_INFO FAULT_TRACE AM_RX BCAST_FM APRS APRS_AFSK APRS_RX APRS_IGATE GPS_SKY SATELLITE_TLE KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT P25 P25_TRUNK P25_PHASE2 NXDN NXDN_SCRAMBLER YSF AIR_RX_ADAPT
++	RX_EXT VOX REF_TRIM SPEAKER_SELECT VIBRATE BT_PTT GPS STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN SUPPORT_INFO FAULT_TRACE AM_RX BCAST_FM APRS APRS_AFSK APRS_RX APRS_IGATE GPS_SKY SATELLITE_TLE PERSISTENT_RTC_UTC KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT P25 P25_TRUNK P25_PHASE2 NXDN NXDN_SCRAMBLER YSF AIR_RX_ADAPT
+ 
+ # The panel's width in pixels: the display class the board's board.toml names (hardware.gallery = "160x128", the width
+ # first). Empty when it names none, which counts as a narrow panel
+@@ -464,6 +469,14 @@ ifneq ($(call feature_on,SATELLITE_TLE),)
+     $(error CONFIG_SATELLITE_TLE=y needs CONFIG_DEBUGLINK=y)
+   endif
+ endif
++ifneq ($(call feature_on,PERSISTENT_RTC_UTC),)
++  ifneq ($(BOARD_RTC_UTC),y)
++    $(error CONFIG_PERSISTENT_RTC_UTC=y is qualified for the UV380 family candidate only)
++  endif
++  ifeq ($(and $(call feature_on,SATELLITE_TLE),$(call feature_on,APRS)),)
++    $(error CONFIG_PERSISTENT_RTC_UTC=y needs CONFIG_SATELLITE_TLE=y and CONFIG_APRS=y)
++  endif
++endif
+ ifneq ($(call feature_on,TASK_STACKS),)
+   ifeq ($(call feature_on,DEBUGLINK),)
+     $(error CONFIG_TASK_STACKS=y needs CONFIG_DEBUGLINK=y)
+diff --git a/core/config.h b/core/config.h
+index 532180fe..e79aedff 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -136,6 +136,9 @@
+ #ifndef CONFIG_SATELLITE_TLE
+ #define CONFIG_SATELLITE_TLE		0
+ #endif
++#ifndef CONFIG_PERSISTENT_RTC_UTC
++#define CONFIG_PERSISTENT_RTC_UTC 0
++#endif
+ #ifndef CONFIG_TASK_STACKS
+ #define CONFIG_TASK_STACKS		CONFIG_DEBUGLINK
+ #endif
+diff --git a/core/debuglink/debuglink_position.c b/core/debuglink/debuglink_position.c
+index 9bb7091a..ce8b8b8b 100644
+--- a/core/debuglink/debuglink_position.c
++++ b/core/debuglink/debuglink_position.c
+@@ -20,6 +20,30 @@ void debuglink_view_position(uint8_t part, dl_text_t *t)
+ 
+ 	position_get_cfg(&c);
+ 	if (part == 1) {
++#if CONFIG_PERSISTENT_RTC_UTC
++		uint32_t date, hms, now = hal_millis();
++		uint8_t restore, write;
++		position_rtc_status(&restore, &write);
++		extern uint8_t stm32_rtc_read_reason(void);
++		extern uint8_t stm32_rtc_write_reason(void);
++		extern uint32_t stm32_rtc_bdcr(void);
++		dl_text(t, "pos.rtc_read_reason=%u\npos.rtc_write_reason=%u\npos.rtc_bdcr=%08x\n",
++			stm32_rtc_read_reason(), stm32_rtc_write_reason(),
++			(unsigned)stm32_rtc_bdcr());
++		/* Existing status values remain compatible with the desktop updater. */
++		dl_text(t, "pos.rtc_restore=%u\npos.rtc_write=%u\n", restore, write);
++		if (position_host_utc_fields(&date, &hms, now))
++			dl_text(t, "pos.host_utc=%06u,%06u\n", (unsigned)date, (unsigned)hms);
++		else
++			dl_text(t, "pos.host_utc=none\n");
++		if (position_utc_fields(&date, &hms, now))
++			dl_text(t, "pos.sat_utc=%06u,%06u\n", (unsigned)date, (unsigned)hms);
++		else
++			dl_text(t, "pos.sat_utc=none\n");
++		position_fix_t observer;
++		uint8_t source = position_fix_for_satellite(&observer, now);
++		dl_text(t, "pos.sat_observer=%u\n", source != POSITION_SRC_NONE && observer.alt_m != POSITION_ALT_NONE);
++#endif
+ 		// The first two keep the names they had as APRS settings
+ 		dl_text(t, "set.aprs_pos_src=%u\nset.aprs_dmr_gps=%u\nset.ysf_gps=%u\nset.pos_ambiguity=%u\n", c.pref, c.dmr_gps,
+ 			c.ysf_gps, c.ambiguity);
+diff --git a/core/debuglink/debuglink_view.c b/core/debuglink/debuglink_view.c
+index 14981e3a..950b60eb 100644
+--- a/core/debuglink/debuglink_view.c
++++ b/core/debuglink/debuglink_view.c
+@@ -752,8 +752,13 @@ void debuglink_view_section(uint8_t section, const radio_view_t *v, dl_text_t *t
+ 		debuglink_view_position(0, t);
+ 		break;
+ 	case DL_VIEW_APRS_SET:
++#if CONFIG_PERSISTENT_RTC_UTC
++		debuglink_view_position(1, t);
++		debuglink_view_aprs(1, t);
++#else
+ 		debuglink_view_aprs(1, t);
+ 		debuglink_view_position(1, t);
++#endif
+ 		break;
+ 	case DL_VIEW_DMR_IP:
+ 		debuglink_view_dmr_data(2, t);
+diff --git a/core/position/position.c b/core/position/position.c
+index 96bb1bc7..871f859e 100644
+--- a/core/position/position.c
++++ b/core/position/position.c
+@@ -20,10 +20,28 @@ static void (*unlock_fn)(void) = nolock;
+ #define LOCK()		lock_fn()
+ #define UNLOCK()	unlock_fn()
+ 
++#if CONFIG_PERSISTENT_RTC_UTC
++static bool (*rtc_read)(uint32_t *, uint32_t *);
++static bool (*rtc_write)(uint32_t, uint32_t);
++void position_clock_bind(bool (*read)(uint32_t *, uint32_t *), bool (*write)(uint32_t, uint32_t))
++{
++	rtc_read = read; rtc_write = write;
++}
++#endif
++
+ static struct {
+ 	position_cfg_t cfg;
+ #if CONFIG_POSITION_HOST
+ 	fix_t host;
++#if CONFIG_SATELLITE_TLE
++	bool host_clock_valid;
++	uint32_t host_clock_date, host_clock_seconds, host_clock_ms;
++#if CONFIG_PERSISTENT_RTC_UTC
++	bool rtc_attempted, rtc_pending, rtc_gps_seeded;
++	uint8_t rtc_restore_status, rtc_write_status;
++	uint32_t rtc_gps_ms;
++#endif
++#endif
+ #endif
+ #if CONFIG_GPS
+ 	fix_t gps;
+@@ -244,10 +262,124 @@ uint8_t position_fix_for_satellite(position_fix_t *out, uint32_t now_ms)
+ 		fixed_position(out, now_ms);
+ 		src = POSITION_SRC_FIXED;
+ 	}
++	// A manually entered fixed position has no altitude editor. For satellite
++	// prediction only, use sea level when its stored altitude is unknown.
++	// Never replace a known altitude or invent a coordinate fix.
++	if (src == POSITION_SRC_FIXED && out->alt_m == POSITION_ALT_NONE)
++		out->alt_m = 0;
+ 	UNLOCK();
+ 	return src;
+ }
+ 
++#if CONFIG_POSITION_HOST
++static uint32_t clock_month_days(uint32_t month, uint32_t year)
++{
++	static const uint8_t days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
++	return days[month - 1u] + (month == 2u && year % 4u == 0u);
++}
++
++// Called with the position lock held. Keep the fractional tick remainder.
++static void host_clock_advance(uint32_t now_ms)
++{
++	if (!p.host_clock_valid) return;
++	int32_t elapsed = (int32_t)(now_ms - p.host_clock_ms);
++	if (elapsed < 1000) return;
++	uint32_t seconds = (uint32_t)elapsed / 1000u;
++	p.host_clock_ms += seconds * 1000u;
++	p.host_clock_seconds += seconds;
++	while (p.host_clock_seconds >= 86400u) {
++		p.host_clock_seconds -= 86400u;
++		uint32_t day = p.host_clock_date / 10000u;
++		uint32_t month = p.host_clock_date / 100u % 100u;
++		uint32_t year = p.host_clock_date % 100u;
++		if (++day > clock_month_days(month, year)) {
++			day = 1;
++			if (++month > 12u) { month = 1; year = (year + 1u) % 100u; }
++		}
++		p.host_clock_date = day * 10000u + month * 100u + year;
++	}
++}
++
++static bool host_clock_sync(uint32_t date, uint32_t hms, uint32_t now_ms)
++{
++	uint32_t day = date / 10000u, month = date / 100u % 100u, year = date % 100u;
++	uint32_t hour = hms / 10000u, minute = hms / 100u % 100u, second = hms % 100u;
++	if (date > 999999u || !month || month > 12u || !day || day > clock_month_days(month, year) ||
++	    hour > 23u || minute > 59u || second > 59u) return false;
++	p.host_clock_date = date;
++	p.host_clock_seconds = hour * 3600u + minute * 60u + second;
++	p.host_clock_ms = now_ms;
++	p.host_clock_valid = true;
++	return true;
++}
++#endif
++
++void position_clock_tick(uint32_t now_ms)
++{
++#if CONFIG_POSITION_HOST
++#if CONFIG_PERSISTENT_RTC_UTC
++	// First service tick: only seed from a marked, running calendar, and never replace a newer live sync.
++	LOCK();
++	bool restore = !p.rtc_attempted;
++	p.rtc_attempted = true;
++	UNLOCK();
++	uint32_t d, h;
++	if (restore) {
++		bool restored = rtc_read && rtc_read(&d, &h);
++		LOCK();
++		p.rtc_restore_status = restored ? 2u : 1u;
++		if (restored && !p.host_clock_valid) host_clock_sync(d, h, now_ms);
++		UNLOCK();
++	}
++#endif
++	LOCK();
++	host_clock_advance(now_ms);
++#if CONFIG_PERSISTENT_RTC_UTC
++	bool save = p.rtc_pending && p.host_clock_valid;
++	if (save) p.rtc_write_status = 3u;
++	p.rtc_pending = false;
++	d = p.host_clock_date;
++	uint32_t sec = p.host_clock_seconds;
++	h = sec/3600u*10000u + sec/60u%60u*100u + sec%60u;
++#endif
++	UNLOCK();
++#if CONFIG_PERSISTENT_RTC_UTC
++	// A failed RTC transaction does not compromise RAM holdover or change the ACK protocol.
++	if (save) {
++		bool ok = rtc_write && rtc_write(d, h);
++		LOCK();
++		p.rtc_write_status = ok ? 2u : 1u;
++		UNLOCK();
++	}
++#endif
++#else
++	(void)now_ms;
++#endif
++}
++
++#if CONFIG_PERSISTENT_RTC_UTC
++void position_rtc_status(uint8_t *restore, uint8_t *write)
++{
++	LOCK();
++	*restore = p.rtc_restore_status;
++	*write = p.rtc_pending ? 3u : p.rtc_write_status;
++	UNLOCK();
++}
++bool position_host_utc_fields(uint32_t *date, uint32_t *hms, uint32_t now_ms)
++{
++	LOCK();
++	host_clock_advance(now_ms);
++	bool valid = p.host_clock_valid;
++	if (valid) {
++		uint32_t sec = p.host_clock_seconds;
++		*date = p.host_clock_date;
++		*hms = sec/3600u*10000u + sec/60u%60u*100u + sec%60u;
++	}
++	UNLOCK();
++	return valid;
++}
++#endif
++
+ bool position_utc_fields(uint32_t *date_ddmmyy, uint32_t *utc_hms, uint32_t now_ms)
+ {
+ 	if (date_ddmmyy == NULL || utc_hms == NULL)
+@@ -264,11 +396,11 @@ bool position_utc_fields(uint32_t *date_ddmmyy, uint32_t *utc_hms, uint32_t now_
+ 	}
+ #endif
+ #if CONFIG_POSITION_HOST
+-	if (p.host.utc_date_valid && p.host.utc_time_valid &&
+-	    (int32_t)(now_ms - p.host.utc_date_ms) < (int32_t)POSITION_STALE_MS &&
+-	    (int32_t)(now_ms - p.host.utc_time_ms) < (int32_t)POSITION_STALE_MS) {
+-		*date_ddmmyy = p.host.f.date;
+-		*utc_hms = p.host.f.utc_hms;
++	host_clock_advance(now_ms);
++	if (p.host_clock_valid) {
++		uint32_t sec = p.host_clock_seconds;
++		*date_ddmmyy = p.host_clock_date;
++		*utc_hms = (sec / 3600u) * 10000u + (sec / 60u % 60u) * 100u + sec % 60u;
+ 		UNLOCK();
+ 		return true;
+ 	}
+@@ -386,6 +518,25 @@ void position_nmea(const char *s, size_t n, bool gps, uint32_t now_ms)
+ 	fix_t *f = &p.gps;
+ #else
+ 	fix_t *f = &p.host;
++#endif
++#if CONFIG_POSITION_HOST && CONFIG_SATELLITE_TLE
++	if (!gps && x.kind == NMEA_RMC && x.date_valid && x.utc_valid) {
++		if (host_clock_sync(x.date, x.utc_hms, now_ms)) {
++#if CONFIG_PERSISTENT_RTC_UTC
++			p.rtc_pending = true;
++#endif
++		}
++	}
++#if CONFIG_PERSISTENT_RTC_UTC && CONFIG_GPS
++	// Trust actual valid GPS fixes; limit hardware updates to once per minute.
++	if (gps && x.kind == NMEA_RMC && x.fix && x.date_valid && x.utc_valid &&
++	    (!p.rtc_gps_seeded || now_ms - p.rtc_gps_ms >= 60000u) &&
++	    host_clock_sync(x.date, x.utc_hms, now_ms)) {
++		p.rtc_gps_seeded = true;
++		p.rtc_gps_ms = now_ms;
++		p.rtc_pending = true;
++	}
++#endif
+ #endif
+ 	if (x.kind == NMEA_RMC && x.date_valid) {
+ 		f->f.date = x.date;
+diff --git a/core/position/position.h b/core/position/position.h
+index 6089e023..59e31c58 100644
+--- a/core/position/position.h
++++ b/core/position/position.h
+@@ -72,7 +72,16 @@ uint8_t position_fix(position_fix_t *out, uint32_t now_ms);
+ #if CONFIG_SATELLITE_TLE
+ // For satellite prediction: use the selected source, falling back to an altitude-bearing fixed position
+ uint8_t position_fix_for_satellite(position_fix_t *out, uint32_t now_ms);
+-// Current date and UTC from a fresh GPS or host NMEA stream, independent of the selected coordinate source
++#if CONFIG_PERSISTENT_RTC_UTC
++// Board binds optional retained calendar before the radio task starts. Callbacks run outside the position lock.
++void position_clock_bind(bool (*read)(uint32_t *, uint32_t *), bool (*write)(uint32_t, uint32_t));
++// Status: 0 not attempted, 1 unavailable/failed, 2 verified, 3 pending (write only).
++void position_rtc_status(uint8_t *restore, uint8_t *write);
++bool position_host_utc_fields(uint32_t *date, uint32_t *hms, uint32_t now_ms);
++#endif
++// Advance the RAM-only host clock regularly, including across millisecond tick wrap.
++void position_clock_tick(uint32_t now_ms);
++// Current UTC from fresh GPS or a running host-synchronised clock, independent of the coordinate source
+ bool position_utc_fields(uint32_t *date_ddmmyy, uint32_t *utc_hms, uint32_t now_ms);
+ #endif
+ // The same for a DMR report (LRRP), with the ambiguity setting applied; err_m the error estimate in meters, the blur
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 58831574..fcd3a918 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -9028,6 +9028,9 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
+ #if CONFIG_POSITION
+ 	position_init();
+ 	position_load(&st);
++#if CONFIG_PERSISTENT_RTC_UTC
++	position_clock_tick(now_ms);
++#endif
+ #endif
+ 
+ 	memset(sm, 0, sizeof(*sm));
+@@ -10929,6 +10932,9 @@ static void t3_kv_retry(radio_sm_t *sm)
+ 
+ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+ {
++#if CONFIG_POSITION && CONFIG_SATELLITE_TLE && CONFIG_POSITION_HOST
++	position_clock_tick(now_ms);
++#endif
+ 	sm->led_now = now_ms;
+ 	if (codeplug_kv_serial() != kv_seen) {
+ #if CONFIG_DMR_AES
+diff --git a/docs/spec/satellite.md b/docs/spec/satellite.md
+index a8461a4b..4f6fc1a9 100644
+--- a/docs/spec/satellite.md
++++ b/docs/spec/satellite.md
+@@ -322,4 +322,20 @@ retuned. They must not transmit unless explicitly opted in by the HIL safety pro
+ 
+ - NORAD Two-Line Element set format and mean-element conventions.
+ - RadioFoundry [position service](position.md) for observer-location sources and freshness.
+-- RadioFoundry [feature matrix](../feature-matrix.md) for per-radio support.
+\ No newline at end of file
++- RadioFoundry [feature matrix](../feature-matrix.md) for per-radio support.
++### Optional retained UTC (local experimental build)
++
++With `CONFIG_PERSISTENT_RTC_UTC`, an audited board may bind a hardware calendar
++to the position service. The radio task restores only a marked, valid,
++LSE-clocked calendar at startup and advances the existing RAM UTC anchor.
++Desktop RMC updates and valid GPS fixes queue a calendar write outside the
++position lock. A failed write does not invalidate running RAM UTC. GPS time
++still takes precedence while fresh; GPS discipline is rate-limited to one
++hardware update per minute. A calendar without backup power cannot keep
++elapsed time while the radio is off; the feature does not store timestamps in
++the codeplug or try to reconstruct elapsed time from TLE epochs.
++
++The APRS settings debug view includes `pos.rtc_restore`, `pos.rtc_write`,
++`pos.host_utc`, `pos.sat_utc` and `pos.sat_observer`. RTC status values
++are 0 (not attempted), 1 (unavailable/failed), 2 (verified), 3 (write
++pending). Verified write readback is not physical power-off qualification.
+diff --git a/docs/user/18-satellite.md b/docs/user/18-satellite.md
+index 7a9d73ab..d116215c 100644
+--- a/docs/user/18-satellite.md
++++ b/docs/user/18-satellite.md
+@@ -114,3 +114,12 @@ context changes, scan or hotspot mode starts, or required inputs become invalid.
+ Press **OK** again while the active satellite is selected, or leave its detail screen, to stop tracking and restore
+ the previous channel or VFO settings; leaving the screen shows a "Tracking stopped" notice. Opening the TLE editor or
+ Quick settings does not stop tracking. If transmitting, the radio restores the settings after transmission ends.Starting a different satellite replaces the current tracking session. Tracking never bypasses normal transmit band,inhibit or active-transmission rules.
++
++### Optional retained clock (experimental)
++
++A build with retained UTC support attempts to recover the hardware calendar
++at startup, if the hardware keeps its clock running when switched off. The
++existing desktop TLE update still sends UTC; no separate clock script is
++required. A verified hardware clock write does not by itself prove off-state
++retention. If the calendar is unavailable, sync UTC again and keep the radio
++powered. Fixed coordinates and altitude are still needed for non-GPS tracking.
+diff --git a/platform/stm32f4/rtc_utc.c b/platform/stm32f4/rtc_utc.c
+new file mode 100644
+index 00000000..34ac2ee6
+--- /dev/null
++++ b/platform/stm32f4/rtc_utc.c
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#include "config.h"
++#if CONFIG_PERSISTENT_RTC_UTC
++#include "platform.h"
++#include "rtc_utc.h"
++
++// RM0090: LSE is the only clock source used here. Never reset the backup domain.
++// BKP17 is private to this local implementation; BKP18/19 belong to standby and ROM DFU.
++// Do not overwrite a nonzero foreign marker (e.g. inherited from stock firmware).
++#define UTC_MAGIC 0x52545531u
++#define RTC_DIV ((127u << 16) | 255u)
++#define RTC_SOURCE (RCC_BDCR_RTCSEL | RCC_BDCR_RTCEN)
++#define RTC_LSE (RCC_BDCR_RTCSEL_0 | RCC_BDCR_RTCEN)
++#define SPIN_LIMIT 20000u
++
++static uint8_t read_reason, write_reason;
++uint8_t stm32_rtc_read_reason(void) { return read_reason; }
++uint8_t stm32_rtc_write_reason(void) { return write_reason; }
++
++static bool wait_bits(volatile uint32_t *reg, uint32_t mask)
++{
++	for (uint32_t i = 0; i < SPIN_LIMIT; ++i)
++		if ((*reg & mask) == mask) return true;
++	return false;
++}
++
++static bool valid(uint32_t date, uint32_t hms)
++{
++	static const uint8_t days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
++	uint32_t d = date / 10000u, m = date / 100u % 100u, y = date % 100u;
++	return date <= 999999u && hms <= 235959u && hms / 100u % 100u < 60u &&
++		hms % 100u < 60u && m >= 1u && m <= 12u && d >= 1u &&
++		d <= days[m-1u] + (uint32_t)(m == 2u && y % 4u == 0u);
++}
++
++static uint32_t bcd(uint32_t x) { return (x / 10u << 4) | (x % 10u); }
++static bool unbcd(uint32_t x, uint32_t *out)
++{
++	if ((x & 15u) > 9u || (x >> 4) > 9u) return false;
++	*out = (x >> 4) * 10u + (x & 15u);
++	return true;
++}
++
++static uint32_t weekday(uint32_t date)
++{
++	// 2000-01-01 was Saturday (6); RTC weekday is Monday=1.
++	static const uint16_t before[] = {0,31,59,90,120,151,181,212,243,273,304,334};
++	uint32_t y = date % 100u, m = date / 100u % 100u, d = date / 10000u;
++	uint32_t elapsed = 365u*y + (y+3u)/4u + before[m-1u] + d-1u;
++	if (m > 2u && y % 4u == 0u) ++elapsed;
++	return (elapsed+5u)%7u+1u;
++}
++
++static bool running(void)
++{
++	return (RCC->BDCR & (RTC_SOURCE | RCC_BDCR_LSERDY)) == (RTC_LSE | RCC_BDCR_LSERDY) &&
++		(RTC->CR & (RTC_CR_FMT | RTC_CR_BYPSHAD)) == 0 &&
++		(RTC->PRER & 0x007f7fffu) == RTC_DIV &&
++		(RTC->ISR & (RTC_ISR_INITS | RTC_ISR_INIT)) == RTC_ISR_INITS;
++}
++
++static bool calendar_read(uint32_t *date, uint32_t *hms)
++{
++	if (!running() || !wait_bits(&RTC->ISR, RTC_ISR_RSF)) return false;
++	// Reading TR locks the shadow calendar; reading DR releases it, including across midnight.
++	uint32_t tr = RTC->TR, dr = RTC->DR;
++	// ES0182: compare successive calendar pairs to reject a shadow update race.
++	uint32_t tr2 = RTC->TR, dr2 = RTC->DR;
++	if (tr != tr2 || dr != dr2) {
++		tr = RTC->TR; dr = RTC->DR;
++		if (tr != tr2 || dr != dr2) return false;
++	}
++	uint32_t h,m,s,y,mo,d;
++	if (!unbcd((tr >> 16)&0x3fu,&h) || !unbcd((tr >> 8)&0x7fu,&m) ||
++	    !unbcd(tr&0x7fu,&s) || !unbcd((dr >> 16)&0xffu,&y) ||
++	    !unbcd((dr >> 8)&0x1fu,&mo) || !unbcd(dr&0x3fu,&d)) return false;
++	uint32_t day = d*10000u+mo*100u+y, time = h*10000u+m*100u+s;
++	if (!valid(day,time) || ((dr >> 13)&7u) != weekday(day)) return false;
++	*date = day; *hms = time;
++	return true;
++}
++
++bool stm32_rtc_utc_read(uint32_t *date, uint32_t *hms)
++{
++	read_reason = 0;
++	if (RTC->BKP17R != UTC_MAGIC) { read_reason = 1; return false; }
++	if (!running()) { read_reason = 2; return false; }
++	if (!calendar_read(date,hms)) { read_reason = 3; return false; }
++	return true;
++}
++
++bool stm32_rtc_utc_write(uint32_t date, uint32_t hms)
++{
++	write_reason = 0;
++	if (!valid(date,hms)) { write_reason = 1; return false; }
++	if (!(RCC->BDCR & RCC_BDCR_LSERDY)) { write_reason = 2; return false; }
++	uint32_t source = RCC->BDCR & RCC_BDCR_RTCSEL;
++	if (source && source != RCC_BDCR_RTCSEL_0) { write_reason = 3; return false; }
++	if (RTC->BKP17R && RTC->BKP17R != UTC_MAGIC) { write_reason = 4; return false; }
++	RCC->APB1ENR |= RCC_APB1ENR_PWREN;
++	(void)RCC->APB1ENR;
++	bool dbp = (PWR->CR & PWR_CR_DBP) != 0;
++	PWR->CR |= PWR_CR_DBP;
++	bool ok = false;
++	write_reason = 5;
++	if (!wait_bits(&PWR->CR, PWR_CR_DBP)) goto done;
++	write_reason = 6;
++	RCC->BDCR |= RTC_LSE;
++	// Preserve inherited wakeup configuration; refuse a divider change while active.
++	if ((RTC->CR & (RTC_CR_ALRAE | RTC_CR_ALRBE | RTC_CR_FMT | RTC_CR_BYPSHAD)) ||
++	    (RCC->BDCR & RTC_SOURCE) != RTC_LSE) goto done;
++	bool divider_matches = (RTC->PRER & 0x007f7fffu) == RTC_DIV;
++	if ((RTC->CR & RTC_CR_WUTE) && !divider_matches) goto done;
++	write_reason = 7;
++	RTC->BKP17R = 0;
++	if (RTC->BKP17R != 0) goto done;
++	write_reason = 8;
++	RTC->WPR = 0xcau;
++	RTC->WPR = 0x53u;
++	RTC->ISR |= RTC_ISR_INIT;
++	if (wait_bits(&RTC->ISR, RTC_ISR_INITF)) {
++		if (!divider_matches) { RTC->PRER = 255u; RTC->PRER = RTC_DIV; }
++		// Leave CR, WUTR and wakeup interrupt configuration untouched.
++		// Calendar initialization may briefly pause RTC timing.
++		RTC->TR = (bcd(hms/10000u)<<16) | (bcd(hms/100u%100u)<<8) | bcd(hms%100u);
++		RTC->DR = (bcd(date%100u)<<16) | (weekday(date)<<13) |
++			(bcd(date/100u%100u)<<8) | bcd(date/10000u);
++		ok = true;
++	}
++	RTC->ISR &= ~RTC_ISR_INIT;
++	RTC->ISR &= ~RTC_ISR_RSF;
++	RTC->WPR = 0xffu;
++	uint32_t rd, rh;
++	// Accept only an exact readback (the bounded operation should take far less than one second).
++	if (ok) write_reason = 9;
++	ok = ok && calendar_read(&rd,&rh) && rd == date && rh == hms;
++	if (ok) {
++		write_reason = 10;
++		RTC->BKP17R = UTC_MAGIC;
++		ok = RTC->BKP17R == UTC_MAGIC;
++	}
++done:
++	if (ok) write_reason = 0;
++	if (!dbp) PWR->CR &= ~PWR_CR_DBP;
++	return ok;
++}
++uint32_t stm32_rtc_bdcr(void) { return RCC->BDCR; }
++#endif
+diff --git a/platform/stm32f4/rtc_utc.h b/platform/stm32f4/rtc_utc.h
+new file mode 100644
+index 00000000..8cb2ecd6
+--- /dev/null
++++ b/platform/stm32f4/rtc_utc.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#ifndef RFOUNDRY_RTC_UTC_H
++#define RFOUNDRY_RTC_UTC_H
++#include <stdbool.h>
++#include <stdint.h>
++bool stm32_rtc_utc_read(uint32_t *date, uint32_t *hms);
++bool stm32_rtc_utc_write(uint32_t date, uint32_t hms);
++#endif
