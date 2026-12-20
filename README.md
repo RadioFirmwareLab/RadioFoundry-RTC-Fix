@@ -44,3 +44,7 @@ The patch includes host UTC holdover, fixed altitude fallback and persistent RTC
 Binary SHA-256: `e6e59d466c31f2f984c5099dc0ed69a199dbfe4355b2b66aac87e17c43a5ff1b`
 
 Independent community modification, not an official RadioFoundry release. Upstream MIT license and authors retained. No warranty.
+
+Acknowledgements
+
+Special thanks to Magnus (SA7EMP), Sweden, for independently testing the RTC patch on his GPS-equipped Retevis RT3S and confirming UTC retention and satellite predictions after restart.
